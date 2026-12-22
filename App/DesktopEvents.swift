@@ -3,7 +3,7 @@ import AppKit
 enum DesktopEvent:Int,CaseIterable {
     case train,passengers,story,breakdown,conductor,crash,repairs
     case deer,plow,fallenTree,robbers,goldTrain
-    case blizzard,gust,lightning,avalanche,trees,globes
+    case blizzard,sunshine,gust,lightning,avalanche,trees,globes
     case fox,snowmen,santa,star,aurora,fire,elves
     case santaCrash,yeti,ufo,penguin,snowball
 
@@ -23,6 +23,7 @@ enum DesktopEvent:Int,CaseIterable {
         case .robbers: return ("Present robbers","figure.climbing")
         case .goldTrain: return ("Golden special","star.circle.fill")
         case .blizzard: return ("Trigger blizzard","wind.snow")
+        case .sunshine: return ("Sunny spell","sun.max.fill")
         case .gust: return ("Wind gust","wind")
         case .lightning: return ("Lightning strike","bolt.fill")
         case .avalanche: return ("Avalanche","mountain.2.fill")
@@ -47,7 +48,7 @@ enum DesktopEvent:Int,CaseIterable {
         case .train,.breakdown,.conductor,.crash,.deer,.plow,.fallenTree,.robbers,.goldTrain: return look.flag("railway")
         case .repairs: return look.flag("railway") && look.flag("trainStation")
         case .passengers,.story: return look.flag("railway") && look.flag("trainStation") && look.int("trainCars")>0 && look.number("stationWait")>0
-        case .snowball,.blizzard,.gust,.lightning,.avalanche,.fox,.snowmen,.santaCrash,.yeti,.ufo,.penguin: return look.flag("snowfall")
+        case .snowball,.blizzard,.sunshine,.gust,.lightning,.avalanche,.fox,.snowmen,.santaCrash,.yeti,.ufo,.penguin: return look.flag("snowfall")
         case .elves: return look.flag("snowfall") && look.flag("forest") && look.number("snowDriftDepth")>0
         case .trees: return look.flag("snowfall") && look.flag("forest") && look.flag("branchSnow") && look.number("snowDriftDepth")>0
         default: return true

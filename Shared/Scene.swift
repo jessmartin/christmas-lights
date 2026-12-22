@@ -63,6 +63,10 @@ final class SnowCanvas: NSView {
     let weather=CrystalLayer()
     let grove = NSView(frame:.zero)
     var model: SnowField { field }
+    func rollSnow(from start:CGFloat,to end:CGFloat) {
+        field.rollSnow(from:start,to:end)
+        elapsedBank=1
+    }
     func scatterSnowball(at point:CGPoint) { field.scatterSnowball(at:point) }
     func clearSnow() { field.clear();hillside.boughs.clear(); elapsedBank = 1 }
     func blast(at x:CGFloat) {

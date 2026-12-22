@@ -32,7 +32,7 @@ final class CrystalLayer {
             if let stroke {
                 let trail=settings.streaks*0.075
                 stroke.move(to:at)
-                stroke.addLine(to:CGPoint(x:f.x-f.vx*trail,y:f.y+f.speed*settings.values[1]*trail))
+                stroke.addLine(to:CGPoint(x:f.x-f.vx*trail,y:f.y+(f.speed*settings.values[1]-f.lift)*trail))
             }
             guard let stars,f.radius>1.3,f.phase<settings.crystals*2*CGFloat.pi,count<160 else {
                 falling[f.radius > 1.25 ? 1:0].addEllipse(in:CGRect(x:f.x-r,y:f.y-r,width:2*r,height:2*r))

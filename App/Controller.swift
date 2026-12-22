@@ -17,6 +17,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var snowToolRows = [NSButton]()
     private var dynamicWeather = UserDefaults.standard.object(forKey:"dynamicWeather") as? Bool ?? true
     private var blizzardStart:Double?
+    private var sunStart:Double?
     private var crashRequested=false
     private var preview=EventPreview()
     private var toolShift=ToolShift()
@@ -30,6 +31,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var theme: LightsTheme { look.theme }
     var themeRows = [NSButton]()
     var shapeRows = [NSButton]()
+    private var lastWindPointer: CGPoint?
     var lastSnowPointer: CGPoint?
     var postcard: Overlay?
     var postcardTimer: Timer?
@@ -233,7 +235,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         eventTabs.frame=NSRect(x:0,y:303,width:388,height:27);eventTabs.selectedSegment=0;events.addSubview(eventTabs)
         let groups:[[DesktopEvent]]=[
             [.train,.passengers,.story,.breakdown,.conductor,.crash,.repairs,.deer,.plow,.fallenTree,.robbers,.goldTrain],
-            [.blizzard,.gust,.lightning,.avalanche,.trees,.globes,.fox,.snowmen,.elves,.snowball],
+            [.blizzard,.sunshine,.gust,.lightning,.avalanche,.trees,.globes,.fox,.snowmen,.elves,.snowball],
             [.santa,.star,.aurora,.fire,.santaCrash,.yeti,.ufo,.penguin]
         ]
         for (pageIndex,group) in groups.enumerated() {
@@ -423,7 +425,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     func tickDesktop(now:Double, cursor:CGPoint, shift:Bool) {
-        let elapsed = min(0.065,max(0,now-lastTick))
+        let interval = now-lastTick
+        let elapsed = min(0.065,max(0,interval))
         lastTick = now
         if now-lastRead >= 0.7 {
             lastRead = now
@@ -433,7 +436,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         let wasStowed = power.stowed
         let changedPower = power.step(elapsed)
         if power.stowed {
-            previousPointer = nil; lastSnowPointer = nil
+            previousPointer = nil; lastSnowPointer = nil; lastWindPointer = nil
             if !wasStowed {
                 panels.forEach { $0.orderOut(nil) }
                 for view in views {
@@ -448,7 +451,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         let snowSettings=stages.first?.snowSettings ?? look.snow
         preview.step(elapsed,stages:stages)
         let weatherTime=Date.timeIntervalSinceReferenceDate
-        let front=DesktopWeather(snowSettings,time:weatherTime,automatic:dynamicWeather,manualStart:blizzardStart)
+        let front=DesktopWeather(snowSettings,time:weatherTime,automatic:dynamicWeather,manualStart:blizzardStart,sunStart:sunStart)
         if power.on && snowEnabled {
             if !stages.contains(where:{ $0.world.hasFox }) {
                 nextFox-=elapsed
@@ -526,11 +529,14 @@ final class Controller: NSObject, NSApplicationDelegate {
             }
             if snowEnabled {
                 let offset=front.frontDelay(x:stage.rail.frame.minX,width:stage.rail.bounds.width,screen:frame.width)
-                var localWeather=offset==0 ? front:DesktopWeather(snowSettings,time:weatherTime-offset,automatic:dynamicWeather,manualStart:blizzardStart)
+                var localWeather=offset==0 ? front:DesktopWeather(snowSettings,time:weatherTime-offset,automatic:dynamicWeather,manualStart:blizzardStart,sunStart:sunStart)
                 if preview.gust>0 { localWeather.snow.values[3]+=220*sin(preview.gust*Double.pi/6) }
+                if power.on, let previous=lastWindPointer {
+                    localWeather.snow.cursorGust=CursorGust(from:local(previous),to:local(cursor),elapsed:interval)
+                }
                 stage.weather=localWeather
                 if stage.rail.hasStations {
-                    stage.forecast.update(snowSettings,time:weatherTime-offset,automatic:dynamicWeather,manualStart:blizzardStart)
+                    stage.forecast.update(snowSettings,time:weatherTime-offset,automatic:dynamicWeather,manualStart:blizzardStart,sunStart:sunStart)
                     stage.rail.forecastImage=stage.forecast.image
                 }
             } else { stage.weather=nil;stage.rail.forecastImage=nil }
@@ -564,6 +570,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             if rail.engineHeat>=1 { explode=true }
         }
         if explode { derail(overheatedOnly:true) }
+        lastWindPointer = power.on && snowEnabled ? cursor : nil
         previousPointer = pointer
         lastSnowPointer = toolActive ? cursor : nil
     }
@@ -607,6 +614,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             updateDock(screens)
             return
         }
+        lastWindPointer = nil
         desktopFrames=frames
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll(); stages.removeAll()
@@ -657,13 +665,18 @@ final class Controller: NSObject, NSApplicationDelegate {
     @objc private func toggleWeather(_ sender:NSButton) {
         dynamicWeather=sender.state == .on
         UserDefaults.standard.set(dynamicWeather,forKey:"dynamicWeather")
-        if !dynamicWeather { blizzardStart=nil }
+        if !dynamicWeather { blizzardStart=nil;sunStart=nil }
     }
     @objc private func triggerEvent(_ sender:NSButton) {
         guard let event=DesktopEvent(rawValue:sender.tag),power.on,event.available(look) else { return }
         preferences.performClose(sender)
         switch event {
-        case .blizzard: blizzardStart=Date.timeIntervalSinceReferenceDate-6
+        case .blizzard:
+            sunStart=nil
+            blizzardStart=Date.timeIntervalSinceReferenceDate-6
+        case .sunshine:
+            blizzardStart=nil
+            sunStart=Date.timeIntervalSinceReferenceDate-6
         case .crash:
             guard !stages.contains(where:{ $0.rail.crashing }) else { return }
             crashRequested=true

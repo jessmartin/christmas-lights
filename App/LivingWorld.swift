@@ -11,7 +11,7 @@ final class LivingWorld: NSView {
     private var nextLightning = Double.random(in: 12...29), nextSlide = Double.random(in: 16...30)
     private var nextBuilder = Double.random(in: 80...210), nextIce = 25.0
     private var lastPointer: CGPoint?, motion = CGVector.zero, lastMotion = 0.0
-    private var pointer: CGPoint?, roll: CALayer?, rolled = 0.0
+    private var pointer: CGPoint?, roll: CALayer?
     private var fight: SnowballFight?
     private var seekDen = false
     private var den: FoxDen?
@@ -63,7 +63,6 @@ final class LivingWorld: NSView {
         prints.path = nil
         for window in neighbors { window.drawTracks(prints) }
         roll = nil
-        rolled = 0
         configured = .zero
         clock = 0
         flash = 0
@@ -267,7 +266,6 @@ final class LivingWorld: NSView {
         lastMotion = clock
         if let den, den.contains(p) {
             if reversed && den.contains(last) { den.wake() }
-            clearRoll()
             return
         }
         if reversed {
@@ -276,7 +274,6 @@ final class LivingWorld: NSView {
                 let area = item.frame.offsetBy(dx: offset, dy: 0).insetBy(dx: -25, dy: -13)
                 if area.contains(last) && area.contains(p) {
                     drop(item)
-                    clearRoll()
                     return
                 }
             }
@@ -290,25 +287,30 @@ final class LivingWorld: NSView {
             }
         }
         let bank = snow.model.surface(p.x)
-        if p.y < bank + 10 && bank > 12 && abs(dx) < 75 && abs(dy) < 20 {
-            if roll == nil { roll = place(CALayer(), WinterArt.snowballArt, 15, 15, 7) }
-            rolled += abs(dx)
-            roll?.position = CGPoint(x: p.x, y: bank - 5)
-            let scale = 1 + min(3, rolled / 90)
-            roll?.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
-            if rolled > 250 {
-                build(at: p.x)
-                clearRoll()
-            }
-        } else {
-            clearRoll()
+        let radius = snow.model.ballRadius
+        if abs(dx) > 3 && abs(dx) < 75 && abs(dy) < 20 && p.y < bank + max(10, radius * 2) &&
+            (radius > 0 || bank > 12) {
+            snow.rollSnow(from: last.x, to: p.x)
         }
     }
-    private func clearRoll() {
-        roll?.removeFromSuperlayer()
-        roll = nil
-        rolled = 0
+
+    private func drawRoll(_ field: SnowField) {
+        let radius = field.ballRadius
+        guard radius > 0 else {
+            roll?.removeFromSuperlayer()
+            roll = nil
+            return
+        }
+        if roll == nil {
+            roll = place(CALayer(), WinterArt.snowballArt, 10, 10, 7)
+            roll?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        }
+        let scale = radius / 4.5
+        let flatten: CGFloat = field.crumbling ? 0.65 : 1
+        roll?.position = CGPoint(x: field.ballX, y: field.surface(field.ballX) + radius * flatten * 0.85)
+        roll?.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale * flatten).rotated(by: field.ballAngle))
     }
+
     private func spray(_ point: CGPoint, parent: CALayer? = nil) {
         for _ in 0..<7 {
             let shard = place(CALayer(), WinterArt.snowballArt, 6, 7, 9, parent: parent)
@@ -390,7 +392,9 @@ final class LivingWorld: NSView {
             rail.rushHour = (7..<10).contains(hour) || (16..<19).contains(hour)
             lights.daylight = daylight
         }
+        gestures(snow, toolPointer: toolPointer)
         let field = snow.model
+        drawRoll(field)
         let w = bounds.width
         railOrigin = rail.frame.minX
         coverTrack(dt, rail: rail, storm: weather.storm, field: field)
@@ -407,8 +411,6 @@ final class LivingWorld: NSView {
             let surface = neighboringSurface(x, radius: 5) ?? field.surface(x, radius: 5)
             return max(track + 4, surface - 2)
         }
-        if clock - lastMotion > 0.65 { clearRoll() }
-        gestures(snow, toolPointer: toolPointer)
         if weather.storm > 0.75 {
             nextSlide -= dt
             nextLightning -= dt

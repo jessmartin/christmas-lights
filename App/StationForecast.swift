@@ -2,10 +2,11 @@ import AppKit
 
 struct StationForecast {
     enum Icon {
-        case flurries, snow, heavy, wind, blizzard
+        case flurries, snow, heavy, wind, blizzard, sun
 
         init(_ snow:SnowSettings) {
             if snow.storm>0.1 { self = .blizzard }
+            else if snow.sunshine>0.1 { self = .sun }
             else if abs(snow.values[3])>38 { self = .wind }
             else if snow.values[0]>1.95 { self = .heavy }
             else if snow.values[0]>1.05 { self = .snow }
@@ -15,6 +16,7 @@ struct StationForecast {
         // Nine LED columns per glyph, top row first.
         var rows:[Int] {
             switch self {
+            case .sun: return [0x010,0x092,0x038,0x07C,0x17D,0x07C,0x038,0x092,0x010]
             case .flurries: return [0,0,0x010,0x054,0x038,0x054,0x010,0,0]
             case .snow: return [0x010,0x054,0x092,0x038,0x1FF,0x038,0x092,0x054,0x010]
             case .heavy: return [0x038,0x07C,0x0FE,0x1FF,0,0x092,0,0x124,0x049]
@@ -27,18 +29,21 @@ struct StationForecast {
     private(set) var icons=[Icon]()
     private(set) var image:CGImage?
 
-    mutating func update(_ base:SnowSettings,time:Double,automatic:Bool,manualStart:Double?) {
+    mutating func update(_ base:SnowSettings,time:Double,automatic:Bool,manualStart:Double?,sunStart:Double?=nil) {
         guard lastSecond != floor(time) else { return }
         lastSecond=floor(time)
         func icon(_ offset:Int)->Icon {
-            Icon(DesktopWeather(base,time:time+Double(offset),automatic:automatic,manualStart:manualStart).snow)
+            Icon(DesktopWeather(base,time:time+Double(offset),automatic:automatic,manualStart:manualStart,sunStart:sunStart).snow)
         }
-        // Don't miss a short blizzard between the two- and five-minute readings.
+        // Catch short events between readings, prioritizing blizzard warnings.
         func forecast(_ start:Int,_ end:Int)->Icon {
-            for offset in stride(from:start,through:end,by:20) where icon(offset) == .blizzard {
-                return .blizzard
+            var result=icon(end)
+            for offset in stride(from:start,through:end,by:20) {
+                let condition=icon(offset)
+                if condition == .blizzard { return .blizzard }
+                if condition == .sun { result = .sun }
             }
-            return icon(end)
+            return result
         }
         let next=[icon(0),forecast(20,120),forecast(140,300)]
         guard icons != next else { return }
@@ -56,6 +61,7 @@ struct StationForecast {
                 switch symbol {
                 case .blizzard: color=0xFF6533
                 case .wind: color=0x62FFB5
+                case .sun: color=0xFFEA54
                 case .heavy: color=0xFFCE62
                 default: color=0x9EEBFF
                 }

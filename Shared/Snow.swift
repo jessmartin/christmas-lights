@@ -5,6 +5,35 @@ enum SnowTool: String, CaseIterable {
     case off = "None", shovel = "Shovel", blower = "Leaf blower", broom = "Broom", melt = "Heat lamp", snowmaker = "Snowmaker", plow = "Plow"
     case flamethrower = "Flamethrower"
 }
+// Sample the whole swipe so a fast flick still catches flakes between frames.
+struct CursorGust {
+    private let start: CGPoint
+    private let delta: CGVector
+    private let lengthSquared: CGFloat
+    private let strength: CGFloat
+
+    init?(from start: CGPoint, to end: CGPoint, elapsed: Double) {
+        guard elapsed > 0, elapsed < 0.15 else { return nil }
+        let dx = end.x - start.x, dy = end.y - start.y
+        let distance = hypot(dx, dy)
+        let speed = distance / elapsed
+        guard speed > 450, distance < 600 else { return nil }
+        self.start = start
+        delta = CGVector(dx: dx, dy: dy)
+        lengthSquared = distance * distance
+        strength = min(1500, (speed - 450) * 0.9) / distance
+    }
+
+    func wind(at point: CGPoint) -> CGVector {
+        let x = point.x - start.x, y = point.y - start.y
+        let t = min(1, max(0, (x * delta.dx + y * delta.dy) / lengthSquared))
+        let dx = x - t * delta.dx, dy = y - t * delta.dy
+        let weight = max(0, 1 - (dx * dx + dy * dy) / (160 * 160))
+        let scale = strength * weight * weight
+        return CGVector(dx: delta.dx * scale, dy: delta.dy * scale)
+    }
+}
+
 struct SnowSettings {
     static let sliders: [(String,String,ClosedRange<Double>,Double)] = [
         ("Flurry density","snowDensity",0.25...3,1),
@@ -24,7 +53,8 @@ struct SnowSettings {
     var riderScale = 1.15
     var branchSnow=false, branchCapacity=6
     var branchCatch=0.82,branchShake=76.0,branchRecoil=1.0,spindrift=0.0
-    var storm=0.0
+    var cursorGust: CursorGust?
+    var storm=0.0, sunshine=0.0
     var streaks=0.0,crystals=0.0,crystalScale=1.0
     var tool = SnowTool.shovel
     var holdShift = true
@@ -38,7 +68,7 @@ struct SnowSettings {
 }
 
 struct SnowField {
-    struct Flake { var x:CGFloat, y:CGFloat, speed:CGFloat, radius:CGFloat, phase:CGFloat, drift:CGFloat, vx:CGFloat = 0 }
+    struct Flake { var x:CGFloat, y:CGFloat, speed:CGFloat, radius:CGFloat, phase:CGFloat, drift:CGFloat, vx:CGFloat = 0, lift:CGFloat = 0 }
     struct Grain { var x:CGFloat, y:CGFloat, vx:CGFloat, vy:CGFloat, shade:UInt8, life:CGFloat }
     static let cell:CGFloat = 2.5
     static let rows = 48
@@ -50,8 +80,15 @@ struct SnowField {
     private var state:UInt64 = 0x192b28e58a195b7
     private var time:CGFloat = 0
     private var parity = false
+    private var meltCredit:CGFloat = 0
     private var toolCredit:CGFloat = 0
-    var mass: Int { heights.reduce(0,+) + airborne.count }
+    var mass: Int { heights.reduce(0,+) + airborne.count + packedSnow.count }
+    private var packedSnow = [UInt8]()
+    private var crumbleAt = 0.0
+    private(set) var ballX: CGFloat = 0
+    private(set) var ballAngle: CGFloat = 0
+    var ballRadius: CGFloat { Self.cell * sqrt(CGFloat(packedSnow.count) / .pi) }
+    var crumbling: Bool { !packedSnow.isEmpty && time >= crumbleAt }
     func shade(_ x:Int,_ y:Int) -> UInt8 { cells[x*Self.rows+y] }
     func height(_ x:Int) -> CGFloat { CGFloat(heights[x])*Self.cell }
     func column(_ x:CGFloat) -> Int { min(heights.count-1,max(0,Int(x/Self.cell))) }
@@ -68,6 +105,8 @@ struct SnowField {
         guard next != size, next.width > 0, next.height > 0 else { return }
         size = next
         let n = max(1,Int(ceil(size.width/Self.cell)))
+        packedSnow.removeAll()
+        ballAngle = 0
         heights = Array(repeating:0,count:n)
         cells = Array(repeating:0,count:n*Self.rows)
         airborne.removeAll(); flakes.removeAll()
@@ -119,6 +158,42 @@ struct SnowField {
         }
         flakes.removeAll { hypot($0.x-x,$0.y)<radius }
     }
+    mutating func rollSnow(from start: CGFloat, to end: CGFloat) {
+        guard lastCap > 0, !heights.isEmpty, !crumbling else { return }
+        let radius = ballRadius
+        if radius > 0 && abs(start - ballX) > radius + 12 { return }
+        let from = column(start), to = column(end)
+        guard from != to else { return }
+        let scoop = 3 + Int(radius / 14)
+        for i in stride(from: from, to: to, by: from < to ? 1 : -1) {
+            for _ in 0..<min(scoop, heights[i]) { packedSnow.append(pop(i)) }
+        }
+        guard !packedSnow.isEmpty else { return }
+        ballX = end
+        ballAngle -= (end - start) / ballRadius
+        crumbleAt = time + (ballRadius >= 52 ? 0 : 1.5)
+    }
+
+    private mutating func crumble(_ dt: CGFloat) {
+        // Fill low spots near the center first, spreading farther as the mound rises.
+        let center = column(ballX)
+        let remaining = max(dt, crumbleAt + 0.45 - time + dt)
+        let count = min(packedSnow.count, Int(ceil(CGFloat(packedSnow.count) * dt / remaining)))
+        for _ in 0..<count {
+            var target = center, best = Int.max
+            for distance in 0..<heights.count {
+                if distance >= best { break }
+                for i in [center - distance, center + distance] where heights.indices.contains(i) {
+                    let score = heights[i] * 2 + distance
+                    if heights[i] < Self.rows && score < best { target = i; best = score }
+                }
+            }
+            if best == Int.max { packedSnow.removeAll(); break }
+            add(packedSnow.removeLast(), to: target, cap: Self.rows)
+        }
+        if packedSnow.isEmpty { ballAngle = 0 }
+    }
+
     mutating func scatterSnowball(at point:CGPoint) {
         guard lastCap>0 else { return }
         for _ in 0..<24 where airborne.count<1800 {
@@ -156,6 +231,8 @@ struct SnowField {
         for _ in 0..<12 { settle(cohesion:1) }
     }
     mutating func clear() {
+        packedSnow.removeAll()
+        ballAngle = 0
         heights = Array(repeating:0,count:heights.count)
         cells = Array(repeating:0,count:cells.count)
         airborne.removeAll(); riders.removeAll(); trails.removeAll(); earthMoved = 0;lifted=0;liftCredit=0
@@ -406,18 +483,31 @@ struct SnowField {
         }
     }
 
+    // Sample the surface gradually. Leave a base that follows the local hills.
+    private mutating func thaw(_ warmth: CGFloat, dt: CGFloat, cap: Int) {
+        meltCredit += warmth * dt * CGFloat(heights.count * cap) / 240
+        while meltCredit >= 1 {
+            meltCredit -= 1
+            let i = Int(random() * CGFloat(heights.count))
+            let normal = snowfallLimits.isEmpty ? cap : snowfallLimits[i]
+            if heights[i] > max(1, normal / 3) { _ = pop(i) }
+        }
+    }
+
     mutating func tick(_ seconds:Double, settings:SnowSettings, pointer:CGPoint?, prior:CGPoint?,boughs:Boughs?=nil) {
         guard !heights.isEmpty else { return }
         let dt = CGFloat(min(0.065,max(0,seconds)))
         time += dt
         let area=min(190,max(24,size.width*size.height/13000))
-        let desired=min(530+Int(2670*settings.storm),max(7,Int(settings.values[0]*area)))
+        let desired=min(530+Int(2670*settings.storm),max(Int(7*(1-settings.sunshine)),Int(settings.values[0]*area)))
         // Each visible storm flake stands for a small cluster of windblown powder.
         let grains=1+Int((5*settings.storm).rounded())
         while flakes.count < desired { let f = flake(seed:true); flakes.append(f) }
         if flakes.count > desired { flakes.removeLast(flakes.count-desired) }
         let cap = Int(settings.values[4]/Double(Self.cell))
         prepareTerrain(settings,cap:cap)
+        if settings.sunshine>0 && cap>0 { thaw(settings.sunshine,dt:dt,cap:cap) }
+        if crumbling && dt > 0 { crumble(dt) }
         let wind = CGFloat(settings.values[3])
         let eddy = settings.gust * (0.62*sin(time*0.83) + 0.28*sin(time*1.32+1.9))
         if cap==0,let boughs,boughs.holds>0 { boughs.clear() }
@@ -431,10 +521,12 @@ struct SnowField {
             let sway = f.drift + sin(time*(0.65+0.19*f.radius)+f.phase)*settings.flutter
             // Large flakes respond a little more slowly to a change of wind.
             let response = 1-exp(-dt*(6.5-1.7*f.radius))
-            f.vx += (ambient+sway-f.vx)*response
+            let gust = settings.cursorGust?.wind(at: previous) ?? .zero
+            f.vx += (ambient+sway+gust.dx-f.vx)*response
+            f.lift += (gust.dy-f.lift)*response
             f.x += f.vx*dt
             let terminal = f.speed*CGFloat(settings.values[1])*(1+0.065*sin(time*1.7+f.phase))
-            f.y -= terminal*dt
+            f.y += (f.lift-terminal)*dt
             f.x = (f.x.truncatingRemainder(dividingBy:size.width)+size.width).truncatingRemainder(dividingBy:size.width)
             let x = column(f.x)
             if forest?.capture(f,from:previous,at:time,settings:settings)==true {
